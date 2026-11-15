@@ -134,3 +134,7 @@ endforeach()
 
 add_dependencies(platform libxsim_kernel_link_stub)
 add_dependencies(platform_firstpass libxsim_kernel_link_stub)
+
+foreach(t platform platform_firstpass)
+ set_property(TARGET ${t} APPEND_STRING PROPERTY LINK_FLAGS " -Wl,-alias,_os_unfair_lock_lock,_xsim_platform_unfair_lock -Wl,-alias,_os_unfair_lock_unlock,_xsim_platform_unfair_unlock")
+endforeach()
