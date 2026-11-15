@@ -36,9 +36,9 @@
 __attribute__ ((visibility ("hidden")))
 void *COMMPAGE_PFZ_BASE_PTR commpage_pfz_base = 0;
 
-__attribute__ ((visibility ("hidden")))
+__attribute__ ((visibility ("default")))
 void
-__pfz_setup(const char *apple[])
+xsim_raw_pfz_setup(const char *apple[])
 {
     const char *p = _simple_getenv(apple, "pfz");
 	uintptr_t base = 0;
@@ -74,3 +74,5 @@ __pfz_setup_clear:
 	}
 }
 
+
+void __pfz_setup(const char *apple[]) { xsim_raw_pfz_setup(apple); }

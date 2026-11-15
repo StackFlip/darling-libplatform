@@ -127,3 +127,10 @@ if (BUILD_TARGET_64BIT)
 endif (BUILD_TARGET_64BIT)
 
 install(TARGETS platform DESTINATION libexec/darling/usr/lib/system)
+
+foreach(t platform platform_firstpass)
+  target_link_libraries(${t} PRIVATE "-Wl,-reexport_library,${CMAKE_BINARY_DIR}/xsim-link-stubs/libxsim_kernel.dylib")
+endforeach()
+
+add_dependencies(platform libxsim_kernel_link_stub)
+add_dependencies(platform_firstpass libxsim_kernel_link_stub)

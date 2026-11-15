@@ -1,3 +1,4 @@
+extern void xsim_platform_pfz_setup(const char *apple[]);
 /*
  * Copyright (c) 2013 Apple Inc. All rights reserved.
  *
@@ -59,7 +60,7 @@ __libplatform_init(void *future_use __unused, const char *envp[],
 {
     /* In the Simulator, we just provide _simple for dyld */
 #if !TARGET_OS_SIMULATOR
-    __pfz_setup(apple);
+    xsim_platform_pfz_setup(apple);
 #endif
 #if !TARGET_OS_DRIVERKIT
     _simple_asl_init(envp, vars);
