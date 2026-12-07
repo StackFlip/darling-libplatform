@@ -34,6 +34,91 @@
 
 #if !_PLATFORM_OPTIMIZED_MEMMOVE
 
+#if defined(__x86_64__)
+typedef uint16_t xsim_u16 __attribute__((aligned(1), may_alias));
+typedef uint32_t xsim_u32 __attribute__((aligned(1), may_alias));
+typedef uint64_t xsim_u64 __attribute__((aligned(1), may_alias));
+typedef uint64_t xsim_v16u __attribute__((vector_size(16), aligned(1), may_alias));
+
+void *
+_platform_memmove(void *dst0, const void *src0, size_t length)
+{
+	if (length == 0 || dst0 == src0) {
+		return dst0;
+	}
+	uint8_t *d = (uint8_t *)dst0;
+	const uint8_t *s = (const uint8_t *)src0;
+
+	if (length <= 32) {
+		if (length >= 16) {
+			xsim_v16u v0 = *(const xsim_v16u *)s;
+			xsim_v16u v1 = *(const xsim_v16u *)(s + length - 16);
+			*(xsim_v16u *)d = v0;
+			*(xsim_v16u *)(d + length - 16) = v1;
+			return dst0;
+		}
+		if (length >= 8) {
+			uint64_t v0 = *(const xsim_u64 *)s;
+			uint64_t v1 = *(const xsim_u64 *)(s + length - 8);
+			*(xsim_u64 *)d = v0;
+			*(xsim_u64 *)(d + length - 8) = v1;
+			return dst0;
+		}
+		if (length >= 4) {
+			uint32_t v0 = *(const xsim_u32 *)s;
+			uint32_t v1 = *(const xsim_u32 *)(s + length - 4);
+			*(xsim_u32 *)d = v0;
+			*(xsim_u32 *)(d + length - 4) = v1;
+			return dst0;
+		}
+		if (length >= 2) {
+			uint16_t v0 = *(const xsim_u16 *)s;
+			uint8_t v1 = s[length - 1];
+			*(xsim_u16 *)d = v0;
+			d[length - 1] = v1;
+			return dst0;
+		}
+		*d = *s;
+		return dst0;
+	}
+
+	uintptr_t diff = (uintptr_t)d - (uintptr_t)s;
+	if (diff >= length) {
+		if (length <= 256) {
+			uint8_t *d_end = d + length;
+			xsim_v16u tail = *(const xsim_v16u *)(s + length - 16);
+			while (length > 16) {
+				*(xsim_v16u *)d = *(const xsim_v16u *)s;
+				d += 16;
+				s += 16;
+				length -= 16;
+				__asm__ __volatile__("" : "+r"(d), "+r"(s) : : "memory");
+			}
+			*(xsim_v16u *)(d_end - 16) = tail;
+		} else {
+			__asm__ __volatile__(
+				"rep movsb"
+				: "+D"(d), "+S"(s), "+c"(length)
+				:
+				: "memory"
+			);
+		}
+		return dst0;
+	}
+
+	/* Overlapping backwards copy; avoid flipping DF via std/cld. */
+	xsim_v16u head = *(const xsim_v16u *)s;
+	size_t rem = length;
+	while (rem > 16) {
+		rem -= 16;
+		*(xsim_v16u *)(d + rem) = *(const xsim_v16u *)(s + rem);
+		__asm__ __volatile__("" : : : "memory");
+	}
+	*(xsim_v16u *)d = head;
+	return dst0;
+}
+#else
+
 #include <sys/types.h>
 
 /*
@@ -116,6 +201,7 @@ _platform_memmove(void *dst0, const void *src0, size_t length)
 done:
 	return (dst0);
 }
+#endif
 
 #if VARIANT_STATIC
 void *

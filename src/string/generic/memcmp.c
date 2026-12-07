@@ -32,11 +32,38 @@
 
 #include <platform/string.h>
 
+#if defined(__x86_64__)
+typedef uint64_t xsim_u64 __attribute__((aligned(1), may_alias));
+#endif
+
 #if !_PLATFORM_OPTIMIZED_MEMCMP
 
 int
 _platform_memcmp(const void *s1, const void *s2, size_t n)
 {
+#if defined(__x86_64__)
+	const unsigned char *p1 = (const unsigned char *)s1;
+	const unsigned char *p2 = (const unsigned char *)s2;
+	while (n >= 8) {
+		uint64_t w1 = *(const xsim_u64 *)p1;
+		uint64_t w2 = *(const xsim_u64 *)p2;
+		if (w1 != w2) {
+			unsigned idx = (unsigned)__builtin_ctzll(w1 ^ w2) >> 3;
+			return (int)p1[idx] - (int)p2[idx];
+		}
+		p1 += 8;
+		p2 += 8;
+		n -= 8;
+	}
+	while (n != 0) {
+		if (*p1 != *p2)
+			return (*p1 - *p2);
+		p1++;
+		p2++;
+		n--;
+	}
+	return (0);
+#else
 	if (n != 0) {
 		const unsigned char *p1 = s1, *p2 = s2;
 
@@ -46,6 +73,7 @@ _platform_memcmp(const void *s1, const void *s2, size_t n)
 		} while (--n != 0);
 	}
 	return (0);
+#endif
 }
 
 #if VARIANT_STATIC
