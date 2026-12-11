@@ -36,7 +36,11 @@
 __attribute__ ((visibility ("hidden")))
 void *COMMPAGE_PFZ_BASE_PTR commpage_pfz_base = 0;
 
+#if !VARIANT_STATIC
+__attribute__ ((visibility ("default")))
+#else
 __attribute__ ((visibility ("hidden")))
+#endif
 void
 __pfz_setup(const char *apple[])
 {
