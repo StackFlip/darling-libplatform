@@ -13,7 +13,7 @@
  * The Original Code and all software distributed under the License are
  * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
  * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
- * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY AND
+ * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
  * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
  * Please see the License for the specific language governing rights and
  * limitations under the License.
@@ -24,9 +24,7 @@
 #include <platform/string.h>
 
 #if defined(__x86_64__)
-typedef uint16_t xsim_u16 __attribute__((aligned(1), may_alias));
-typedef uint32_t xsim_u32 __attribute__((aligned(1), may_alias));
-typedef uint64_t xsim_u64 __attribute__((aligned(1), may_alias));
+#include <platform/string_avx2.h>
 #endif
 
 #if !VARIANT_STATIC
@@ -41,71 +39,70 @@ memset(void *b, int c, size_t len)
 
 #if !_PLATFORM_OPTIMIZED_MEMSET
 
+#if defined(__x86_64__)
+/*
+ * A fill has no overlap to preserve, so this writes 32 bytes at a time and
+ * lets the last store overlap the ones before it. Only [b, b+len) is
+ * written. The caller guarantees len >= PLATFORM_MEM_VECTOR.
+ */
+__attribute__((visibility("hidden")))
+void *
+_platform_memset_avx2(void *b, int c, size_t len)
+{
+	/*
+	 * Written out in assembly so that its speed does not depend on the
+	 * optimisation level the library is built with. 64 bytes per pass,
+	 * then at most one more 32-byte store, then a 32-byte store that ends
+	 * at b+len and may overlap the stores before it.
+	 */
+	unsigned char *to = (unsigned char *)b;
+	unsigned char *last = to + len - PLATFORM_MEM_VECTOR;
+	size_t left = len;
+
+	__asm__ volatile(
+		"vmovd %k[value], %%xmm0\n\t"
+		"vpbroadcastb %%xmm0, %%ymm0\n\t"
+		"cmpq $64, %[left]\n\t"
+		"jb 2f\n"
+		"1:\n\t"
+		"vmovdqu %%ymm0, (%[to])\n\t"
+		"vmovdqu %%ymm0, 32(%[to])\n\t"
+		"addq $64, %[to]\n\t"
+		"subq $64, %[left]\n\t"
+		"cmpq $64, %[left]\n\t"
+		"jae 1b\n"
+		"2:\n\t"
+		"cmpq $32, %[left]\n\t"
+		"jb 3f\n\t"
+		"vmovdqu %%ymm0, (%[to])\n"
+		"3:\n\t"
+		"vmovdqu %%ymm0, (%[last])\n\t"
+		"vzeroupper"
+		: [to] "+r"(to), [left] "+r"(left)
+		: [value] "r"(c), [last] "r"(last)
+		: "xmm0", "memory", "cc");
+	return (b);
+}
+#endif /* __x86_64__ */
+
 void *
 _platform_memset(void *b, int c, size_t len) {
-#if defined(__x86_64__)
-	uint8_t byte = (uint8_t)c;
-	if (__builtin_expect(len < 32, 0)) {
-		uint8_t *p = (uint8_t *)b;
-		if (len >= 16) {
-			uint64_t pat = (uint64_t)byte * 0x0101010101010101ULL;
-			((xsim_u64 *)p)[0] = pat;
-			((xsim_u64 *)p)[1] = pat;
-			((xsim_u64 *)(p + len - 16))[0] = pat;
-			((xsim_u64 *)(p + len - 16))[1] = pat;
-			return b;
-		}
-		if (len >= 8) {
-			uint64_t pat = (uint64_t)byte * 0x0101010101010101ULL;
-			((xsim_u64 *)p)[0] = pat;
-			((xsim_u64 *)(p + len - 8))[0] = pat;
-			return b;
-		}
-		if (len >= 4) {
-			uint32_t pat32 = (uint32_t)byte * 0x01010101U;
-			((xsim_u32 *)p)[0] = pat32;
-			((xsim_u32 *)(p + len - 4))[0] = pat32;
-			return b;
-		}
-		if (len >= 2) {
-			uint16_t pat16 = (uint16_t)byte * 0x0101U;
-			*(xsim_u16 *)p = pat16;
-			p[len - 1] = byte;
-			return b;
-		}
-		if (len == 1) {
-			*p = byte;
-		}
-		return b;
-	}
-	if (len <= 256) {
-		uint64_t pat = (uint64_t)byte * 0x0101010101010101ULL;
-		uint8_t *d = (uint8_t *)b;
-		size_t qwords = len >> 3;
-		__asm__ __volatile__(
-			"rep stosq"
-			: "+D"(d), "+c"(qwords)
-			: "a"(pat)
-			: "memory"
-		);
-		if (len & 7U) {
-			*(xsim_u64 *)((uint8_t *)b + len - 8) = pat;
-		}
-		return b;
-	}
-	{
-		uint8_t *d = (uint8_t *)b;
-		size_t cnt = len;
-		__asm__ __volatile__(
-			"rep stosb"
-			: "+D"(d), "+c"(cnt)
-			: "a"(byte)
-			: "memory"
-		);
-	}
-	return b;
-#else
 	unsigned char pattern[4];
+
+#if defined(__x86_64__)
+	if (len >= PLATFORM_MEM_STRING_THRESHOLD && platform_has_fast_strings()) {
+		platform_fill_rep_stosb(b, (unsigned char)c, len);
+		return b;
+	}
+	if (platform_has_avx2()) {
+		if (len >= PLATFORM_MEM_VECTOR)
+			return _platform_memset_avx2(b, c, len);
+		/* The doubling fill below costs two memmove calls per call; a
+		   short fill writes the bytes directly instead. */
+		platform_fill_short(b, (unsigned char)c, len);
+		return b;
+	}
+#endif
 
 	pattern[0] = (unsigned char)c;
 	pattern[1] = (unsigned char)c;
@@ -114,7 +111,6 @@ _platform_memset(void *b, int c, size_t len) {
 
 	_platform_memset_pattern4(b, pattern, len);
 	return b;
-#endif
 }
 
 #if VARIANT_STATIC
@@ -129,11 +125,13 @@ memset(void *b, int c, size_t len) {
 
 #if !_PLATFORM_OPTIMIZED_BZERO
 
+#if !defined(__x86_64__)
 void
 _platform_bzero(void *s, size_t n)
 {
 	_platform_memset(s, 0, n);
 }
+#endif
 
 #if VARIANT_STATIC
 void

@@ -35,89 +35,8 @@
 #if !_PLATFORM_OPTIMIZED_MEMMOVE
 
 #if defined(__x86_64__)
-typedef uint16_t xsim_u16 __attribute__((aligned(1), may_alias));
-typedef uint32_t xsim_u32 __attribute__((aligned(1), may_alias));
-typedef uint64_t xsim_u64 __attribute__((aligned(1), may_alias));
-typedef uint64_t xsim_v16u __attribute__((vector_size(16), aligned(1), may_alias));
-
-void *
-_platform_memmove(void *dst0, const void *src0, size_t length)
-{
-	if (length == 0 || dst0 == src0) {
-		return dst0;
-	}
-	uint8_t *d = (uint8_t *)dst0;
-	const uint8_t *s = (const uint8_t *)src0;
-
-	if (length <= 32) {
-		if (length >= 16) {
-			xsim_v16u v0 = *(const xsim_v16u *)s;
-			xsim_v16u v1 = *(const xsim_v16u *)(s + length - 16);
-			*(xsim_v16u *)d = v0;
-			*(xsim_v16u *)(d + length - 16) = v1;
-			return dst0;
-		}
-		if (length >= 8) {
-			uint64_t v0 = *(const xsim_u64 *)s;
-			uint64_t v1 = *(const xsim_u64 *)(s + length - 8);
-			*(xsim_u64 *)d = v0;
-			*(xsim_u64 *)(d + length - 8) = v1;
-			return dst0;
-		}
-		if (length >= 4) {
-			uint32_t v0 = *(const xsim_u32 *)s;
-			uint32_t v1 = *(const xsim_u32 *)(s + length - 4);
-			*(xsim_u32 *)d = v0;
-			*(xsim_u32 *)(d + length - 4) = v1;
-			return dst0;
-		}
-		if (length >= 2) {
-			uint16_t v0 = *(const xsim_u16 *)s;
-			uint8_t v1 = s[length - 1];
-			*(xsim_u16 *)d = v0;
-			d[length - 1] = v1;
-			return dst0;
-		}
-		*d = *s;
-		return dst0;
-	}
-
-	uintptr_t diff = (uintptr_t)d - (uintptr_t)s;
-	if (diff >= length) {
-		if (length <= 256) {
-			uint8_t *d_end = d + length;
-			xsim_v16u tail = *(const xsim_v16u *)(s + length - 16);
-			while (length > 16) {
-				*(xsim_v16u *)d = *(const xsim_v16u *)s;
-				d += 16;
-				s += 16;
-				length -= 16;
-				__asm__ __volatile__("" : "+r"(d), "+r"(s) : : "memory");
-			}
-			*(xsim_v16u *)(d_end - 16) = tail;
-		} else {
-			__asm__ __volatile__(
-				"rep movsb"
-				: "+D"(d), "+S"(s), "+c"(length)
-				:
-				: "memory"
-			);
-		}
-		return dst0;
-	}
-
-	/* Overlapping backwards copy; avoid flipping DF via std/cld. */
-	xsim_v16u head = *(const xsim_v16u *)s;
-	size_t rem = length;
-	while (rem > 16) {
-		rem -= 16;
-		*(xsim_v16u *)(d + rem) = *(const xsim_v16u *)(s + rem);
-		__asm__ __volatile__("" : : : "memory");
-	}
-	*(xsim_v16u *)d = head;
-	return dst0;
-}
-#else
+#include <platform/string_avx2.h>
+#endif
 
 #include <sys/types.h>
 
@@ -129,6 +48,110 @@ typedef	long word;		/* "word" used for optimal copy speed */
 
 #define	wsize	sizeof(word)
 #define	wmask	(wsize - 1)
+
+#if defined(__x86_64__)
+
+/*
+ * A forward copy moves low to high and reads each 32-byte block before it
+ * writes it, so an overlapping copy stays correct: the block written at
+ * offset i ends below the first source byte not read yet. The block that does
+ * not fill a vector is finished with the 8, 4, 2 and 1 byte moves of
+ * platform_copy_short, which read every byte before they write any of it.
+ */
+__attribute__((target("avx2"), visibility("hidden")))
+static void
+platform_copy_forward_avx2(unsigned char *destination, const unsigned char *source, size_t length)
+{
+	size_t copied = 0;
+
+	if (length >= PLATFORM_MEM_STEP) {
+		/* The main loop is written out so that its speed does not depend
+		   on the optimisation level the library is built with. */
+		unsigned char *to = destination;
+		const unsigned char *from = source;
+		size_t steps = length / PLATFORM_MEM_STEP;
+
+		__asm__ volatile(
+			"1:\n\t"
+			"vmovdqu (%[from]), %%ymm0\n\t"
+			"vmovdqu 32(%[from]), %%ymm1\n\t"
+			"vmovdqu %%ymm0, (%[to])\n\t"
+			"vmovdqu %%ymm1, 32(%[to])\n\t"
+			"addq $64, %[from]\n\t"
+			"addq $64, %[to]\n\t"
+			"decq %[steps]\n\t"
+			"jnz 1b"
+			: [to] "+r"(to), [from] "+r"(from), [steps] "+r"(steps)
+			:
+			: "xmm0", "xmm1", "memory", "cc");
+		copied = length - length % PLATFORM_MEM_STEP;
+	}
+	while (length - copied >= PLATFORM_MEM_VECTOR) {
+		const __m256i block = _mm256_loadu_si256((const __m256i *)(const void *)(source + copied));
+
+		_mm256_storeu_si256((__m256i *)(void *)(destination + copied), block);
+		copied += PLATFORM_MEM_VECTOR;
+	}
+	platform_copy_short(destination + copied, source + copied, length - copied);
+}
+
+/* The same, high to low, for a destination above the source. */
+__attribute__((target("avx2"), visibility("hidden")))
+static void
+platform_copy_backward_avx2(unsigned char *destination, const unsigned char *source, size_t length)
+{
+	size_t copied = 0;
+
+	if (length >= PLATFORM_MEM_STEP) {
+		/* Both pointers start one step below the end and move down. */
+		unsigned char *to = destination + length - PLATFORM_MEM_STEP;
+		const unsigned char *from = source + length - PLATFORM_MEM_STEP;
+		size_t steps = length / PLATFORM_MEM_STEP;
+
+		__asm__ volatile(
+			"1:\n\t"
+			"vmovdqu (%[from]), %%ymm0\n\t"
+			"vmovdqu 32(%[from]), %%ymm1\n\t"
+			"vmovdqu %%ymm0, (%[to])\n\t"
+			"vmovdqu %%ymm1, 32(%[to])\n\t"
+			"subq $64, %[from]\n\t"
+			"subq $64, %[to]\n\t"
+			"decq %[steps]\n\t"
+			"jnz 1b"
+			: [to] "+r"(to), [from] "+r"(from), [steps] "+r"(steps)
+			:
+			: "xmm0", "xmm1", "memory", "cc");
+		copied = length - length % PLATFORM_MEM_STEP;
+	}
+	while (length - copied >= PLATFORM_MEM_VECTOR) {
+		__m256i block;
+
+		copied += PLATFORM_MEM_VECTOR;
+		block = _mm256_loadu_si256((const __m256i *)(const void *)(source + length - copied));
+		_mm256_storeu_si256((__m256i *)(void *)(destination + length - copied), block);
+	}
+	platform_copy_short(destination, source, length - copied);
+}
+
+__attribute__((target("avx2"), visibility("hidden")))
+void *
+_platform_memmove_avx2(void *dst, const void *src, size_t length)
+{
+	unsigned char *destination = (unsigned char *)dst;
+	const unsigned char *source = (const unsigned char *)src;
+	const unsigned long destinationAddress = (unsigned long)destination;
+	const unsigned long sourceAddress = (unsigned long)source;
+
+	if (destinationAddress < sourceAddress) {
+		platform_copy_forward_avx2(destination, source, length);
+	} else if (destinationAddress > sourceAddress) {
+		platform_copy_backward_avx2(destination, source, length);
+	}
+	_mm256_zeroupper();
+	return (dst);
+}
+
+#endif /* __x86_64__ */
 
 /*
  * Copy a block of memory, handling overlap.
@@ -142,6 +165,23 @@ _platform_memmove(void *dst0, const void *src0, size_t length)
 	char *dst = dst0;
 	const char *src = src0;
 	size_t t;
+
+#if defined(__x86_64__)
+	/* REP MOVSB copies upwards and is only fast when the blocks do not
+	   overlap, so overlapping moves keep the loops below. */
+	if (length >= PLATFORM_MEM_STRING_THRESHOLD && platform_has_fast_strings() &&
+	    ((uintptr_t)dst - (uintptr_t)src >= length && (uintptr_t)src - (uintptr_t)dst >= length)) {
+		platform_copy_rep_movsb(dst0, src0, length);
+		return (dst0);
+	}
+	if (length < PLATFORM_MEM_VECTOR) {
+		/* Correct for any overlap; see platform_copy_short. */
+		platform_copy_short((unsigned char *)dst0, (const unsigned char *)src0, length);
+		return (dst0);
+	}
+	if (platform_has_avx2())
+		return (_platform_memmove_avx2(dst0, src0, length));
+#endif
 
 	if (length == 0 || dst == src)		/* nothing to do */
 		goto done;
@@ -201,7 +241,6 @@ _platform_memmove(void *dst0, const void *src0, size_t length)
 done:
 	return (dst0);
 }
-#endif
 
 #if VARIANT_STATIC
 void *

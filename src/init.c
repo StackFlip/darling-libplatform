@@ -1,4 +1,3 @@
-extern void xsim_platform_pfz_setup(const char *apple[]);
 /*
  * Copyright (c) 2013 Apple Inc. All rights reserved.
  *
@@ -31,6 +30,7 @@ struct ProgramVars; /* forward reference */
 
 extern void _simple_asl_init(const char *envp[], const struct ProgramVars *vars);
 extern void __pfz_setup(const char *apple[]);
+extern void xsim_platform_config_init(const char *const *apple);
 
 #if !VARIANT_STATIC
 static const struct _libkernel_string_functions _platform_string_functions = {
@@ -60,7 +60,8 @@ __libplatform_init(void *future_use __unused, const char *envp[],
 {
     /* In the Simulator, we just provide _simple for dyld */
 #if !TARGET_OS_SIMULATOR
-    xsim_platform_pfz_setup(apple);
+    __pfz_setup(apple);
+    xsim_platform_config_init(apple);
 #endif
 #if !TARGET_OS_DRIVERKIT
     _simple_asl_init(envp, vars);

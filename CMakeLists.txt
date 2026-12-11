@@ -27,11 +27,15 @@ if (TARGET_x86_64 OR TARGET_ARM64)
 			src/cachecontrol/x86_64/cache.S
 			src/atomics/x86_64/pfz.S
 			src/atomics/x86_64/OSAtomic.S
+			src/string/x86_64/bzero.S
 		)
 	elseif (TARGET_ARM64)
 		set(platform_64bit_sources
 			src/cachecontrol/arm64/cache.S
 			src/setjmp/arm64/setjmp.S
+			src/ucontext/arm64/_ctx_start.S
+			src/ucontext/arm64/getcontext.S
+			src/ucontext/arm64/_setcontext.S
 		)
 	endif ()
 	add_darling_object_library(platform_64bit ${platform_64bit_sources})
@@ -63,6 +67,7 @@ endif ()
 set(platform_sources
 	src/init.c
 	src/force_libplatform_to_build.c
+	src/xsim_platform_compat.c
 	src/atomics/init.c
 	src/atomics/common/MKGetTimeBaseInfo.c
 	src/cachecontrol/generic/cache.c
@@ -128,13 +133,12 @@ endif (BUILD_TARGET_64BIT)
 
 install(TARGETS platform DESTINATION libexec/darling/usr/lib/system)
 
-foreach(t platform platform_firstpass)
-  target_link_libraries(${t} PRIVATE "-Wl,-reexport_library,${CMAKE_BINARY_DIR}/xsim-link-stubs/libxsim_kernel.dylib")
-endforeach()
-
-add_dependencies(platform libxsim_kernel_link_stub)
-add_dependencies(platform_firstpass libxsim_kernel_link_stub)
-
-foreach(t platform platform_firstpass)
- set_property(TARGET ${t} APPEND_STRING PROPERTY LINK_FLAGS " -Wl,-alias,_os_unfair_lock_lock,_xsim_platform_unfair_lock -Wl,-alias,_os_unfair_lock_unlock,_xsim_platform_unfair_unlock")
-endforeach()
+# These files implement memset, memmove, memcmp and memchr themselves.
+# Without -fno-builtin the compiler may recognise their loops as those
+# very functions and turn them into calls to themselves.
+set_source_files_properties(
+	src/string/generic/bzero.c
+	src/string/generic/memchr.c
+	src/string/generic/memcmp.c
+	src/string/generic/memmove.c
+	PROPERTIES COMPILE_OPTIONS "-fno-builtin")
