@@ -15,11 +15,26 @@ include_directories(BEFORE
 	${CMAKE_CURRENT_SOURCE_DIR}/os/resolver
 )
 
-# The assembly differs per architecture: one object library per slice, platform_<arch>, compiled
-# for that slice only. They feed the fat libsystem_platform and the per-slice static archives.
+set(platform_generic_strings
+	src/string/generic/memchr.c
+	src/string/generic/memcmp.c
+	src/string/generic/memmove.c
+	src/string/generic/strchr.c
+	src/string/generic/strcmp.c
+	src/string/generic/strcpy.c
+	src/string/generic/strlen.c
+	src/string/generic/strncmp.c
+	src/string/generic/strnlen.c
+)
+
+# Each slice shares platform_<arch> between the dylib and the static archive.
+# Keep the string sources separate because their static builds add C wrappers.
 set(platform_arch_objects "")
 foreach (arch IN LISTS DARLING_ARCHS)
+	set(platform_string_sources_${arch} ${platform_generic_strings})
 	if (arch STREQUAL "x86_64")
+		set(platform_string_sources_x86_64 src/string/x86_64/string_sse2.c)
+		set_source_files_properties(src/string/x86_64/string_sse2.c PROPERTIES COMPILE_OPTIONS "-O2;-fno-builtin;-ffreestanding;-msse2")
 		set(platform_arch_sources
 			src/setjmp/x86_64/_setjmp.S
 			src/setjmp/x86_64/setjmp.S
@@ -60,7 +75,10 @@ foreach (arch IN LISTS DARLING_ARCHS)
 		message(FATAL_ERROR "libplatform: no sources for the ${arch} slice")
 	endif ()
 	add_darling_object_library(platform_${arch} ARCHS ${arch} SOURCES ${platform_arch_sources})
-	list(APPEND platform_arch_objects $<TARGET_OBJECTS:platform_${arch}>)
+	add_darling_object_library(platform_strings_${arch} ARCHS ${arch}
+		SOURCES ${platform_string_sources_${arch}})
+	list(APPEND platform_arch_objects
+		$<TARGET_OBJECTS:platform_${arch}> $<TARGET_OBJECTS:platform_strings_${arch}>)
 endforeach ()
 
 set(platform_sources
@@ -86,20 +104,11 @@ set(platform_sources
 	src/string/generic/ffsll.c
 	src/string/generic/flsll.c
 	src/string/generic/memccpy.c
-	src/string/generic/memchr.c
-	src/string/generic/memcmp.c
-	src/string/generic/memmove.c
 	src/string/generic/memset_pattern.c
 	src/string/arm64/static.c
-	src/string/generic/strchr.c
-	src/string/generic/strcmp.c
-	src/string/generic/strcpy.c
 	src/string/generic/strlcat.c
 	src/string/generic/strlcpy.c
-	src/string/generic/strlen.c
-	src/string/generic/strncmp.c
 	src/string/generic/strncpy.c
-	src/string/generic/strnlen.c
 	src/string/generic/strstr.c
 	src/ucontext/generic/getmcontext.c
 	src/ucontext/generic/makecontext.c
@@ -112,6 +121,7 @@ set(platform_sources
 # ucontext routines, cache control) has no ppc version yet.
 set(platform_ppc_sources
 	${platform_sources}
+	${platform_generic_strings}
 	src/atomics/ppc/OSAtomic.c
 	src/atomics/ppc/atomic_8.c
 	src/cachecontrol/ppc/cache.c
@@ -125,7 +135,7 @@ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_platform.dylib")
 add_circular(platform FAT PPC
 	PPC_SIBLINGS system_kernel
 	PPC_SOURCES ${platform_ppc_sources}
-	# the C library names of the string functions (the Intel slices have them in assembly)
+	# The ppc dylib also exposes the C library names of the string functions.
 	PPC_LINK_OPTIONS -alias_list ${CMAKE_CURRENT_SOURCE_DIR}/xcodeconfig/libplatform.aliases -alias_list ${CMAKE_CURRENT_SOURCE_DIR}/xcodeconfig/libplatform-ppc.aliases
 	# xsim_platform_compat.c supplies _platform_memcmp_zero_aligned8 in both dylib and static builds.
 	SOURCES ${platform_sources}
@@ -142,7 +152,7 @@ set_target_properties(platform PROPERTIES OUTPUT_NAME "system_platform")
 # The static library dyld links: one archive per slice, joined into platform_static with lipo.
 foreach (arch IN LISTS DARLING_ARCHS)
 	add_darling_static_library(platform_static_${arch} ARCHS ${arch}
-		SOURCES ${platform_sources} $<TARGET_OBJECTS:platform_${arch}>)
+		SOURCES ${platform_sources} ${platform_string_sources_${arch}} $<TARGET_OBJECTS:platform_${arch}>)
 	set_property(TARGET platform_static_${arch} APPEND_STRING PROPERTY
 		COMPILE_FLAGS " -DVARIANT_STATIC -fvisibility=hidden")
 	add_dependencies(platform_static_${arch} ranlib ${APPLE_TARGET_TRIPLET_PRIMARY}-ar lipo)
