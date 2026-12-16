@@ -1,7 +1,7 @@
 /*
- * SSE2 is part of the x86_64 baseline. Always align 16-byte reads so
- * looking for a terminator never fetches from the next page. Only store
- * whole vectors when all 16 destination bytes are known to be writable.
+ * SSE2 is part of the x86_64 baseline. Always align 16-byte reads or keep
+ * shorter loads within the same 4 KiB page so NUL checks never fault past
+ * a buffer's mapping.
  */
 
 #include <platform/string.h>
@@ -74,13 +74,6 @@ size_t
 _platform_strnlen(const char *s, size_t maxlen)
 {
 	return scan((const byte *)s, 0, maxlen);
-}
-
-void *
-_platform_memchr(const void *s, int c, size_t n)
-{
-	size_t i = scan(s, (byte)c, n);
-	return i == n ? NULL : (byte *)s + i;
 }
 
 char *
@@ -175,79 +168,6 @@ _platform_strncmp(const char *s1, const char *s2, size_t n)
 	return compare((const byte *)s1, (const byte *)s2, n, 1);
 }
 
-int
-_platform_memcmp(const void *s1, const void *s2, size_t n)
-{
-	return compare(s1, s2, n, 0);
-}
-
-typedef uint64_t unaligned64 __attribute__((aligned(1), may_alias));
-typedef uint32_t unaligned32 __attribute__((aligned(1), may_alias));
-typedef uint16_t unaligned16 __attribute__((aligned(1), may_alias));
-
-/* Copy fewer than 16 bytes. Read both ends before writing either so the
- * stores work for either overlap direction, even when the ends overlap. */
-static inline void
-copy_short(byte *d, const byte *s, size_t n)
-{
-	if (n >= 8) {
-		uint64_t first = *(const unaligned64 *)s;
-		uint64_t last = *(const unaligned64 *)(s + n - 8);
-		*(unaligned64 *)d = first;
-		*(unaligned64 *)(d + n - 8) = last;
-	} else if (n >= 4) {
-		uint32_t first = *(const unaligned32 *)s;
-		uint32_t last = *(const unaligned32 *)(s + n - 4);
-		*(unaligned32 *)d = first;
-		*(unaligned32 *)(d + n - 4) = last;
-	} else if (n >= 2) {
-		uint16_t first = *(const unaligned16 *)s;
-		uint16_t last = *(const unaligned16 *)(s + n - 2);
-		*(unaligned16 *)d = first;
-		*(unaligned16 *)(d + n - 2) = last;
-	} else if (n) {
-		*d = *s;
-	}
-}
-
-void *
-_platform_memmove(void *dst, const void *src, size_t n)
-{
-	byte *d = dst;
-	const byte *s = src;
-	if (n < 16) {
-		copy_short(d, s, n);
-		return dst;
-	}
-	if (d == s)
-		return dst;
-
-	/* Only a destination starting inside the source needs a backward copy. */
-	if ((uintptr_t)d - (uintptr_t)s < n) {
-		size_t tail = (uintptr_t)(s + n) & 15;
-		n -= tail;
-		copy_short(d + n, s + n, tail);
-		while (n >= 16) {
-			n -= 16;
-			_mm_storeu_si128((__m128i_u *)(d + n), load_block(s + n));
-		}
-	} else {
-		size_t head = -(uintptr_t)s & 15;
-		copy_short(d, s, head);
-		d += head;
-		s += head;
-		n -= head;
-		while (n >= 16) {
-			_mm_storeu_si128((__m128i_u *)d, load_block(s));
-			d += 16;
-			s += 16;
-			n -= 16;
-		}
-	}
-	copy_short(d, s, n);
-	return dst;
-}
-
 char *
 _platform_strcpy(char *restrict dst, const char *restrict src)
 {
@@ -304,35 +224,5 @@ char *
 strcpy(char *restrict dst, const char *restrict src)
 {
 	return _platform_strcpy(dst, src);
-}
-
-void *
-memchr(const void *s, int c, size_t n)
-{
-	return _platform_memchr(s, c, n);
-}
-
-int
-memcmp(const void *s1, const void *s2, size_t n)
-{
-	return _platform_memcmp(s1, s2, n);
-}
-
-int
-bcmp(const void *s1, const void *s2, size_t n)
-{
-	return _platform_memcmp(s1, s2, n);
-}
-
-void *
-memmove(void *dst, const void *src, size_t n)
-{
-	return _platform_memmove(dst, src, n);
-}
-
-void *
-memcpy(void *dst, const void *src, size_t n)
-{
-	return _platform_memmove(dst, src, n);
 }
 #endif
