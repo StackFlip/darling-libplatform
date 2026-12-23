@@ -2,14 +2,14 @@
  * Copyright (c) 1999 Apple Computer, Inc. All rights reserved.
  *
  * @APPLE_LICENSE_HEADER_START@
- *
+ * 
  * This file contains Original Code and/or Modifications of Original Code
  * as defined in and that are subject to the Apple Public Source License
  * Version 2.0 (the 'License'). You may not use this file except in
  * compliance with the License. Please obtain a copy of the License at
  * http://www.opensource.apple.com/apsl/ and read it before using this
  * file.
- *
+ * 
  * The Original Code and all software distributed under the License are
  * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
  * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
@@ -17,7 +17,7 @@
  * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
  * Please see the License for the specific language governing rights and
  * limitations under the License.
- *
+ * 
  * @APPLE_LICENSE_HEADER_END@
  */
 
@@ -102,13 +102,13 @@ MI_ENTRY_POINT(__setjmp)
         stfd	f30,16*8(r6)
         stfd	f31,17*8(r6)
         stfd    f0,JMP_fpscr(r3)        ; save fpscr in non-sliding region of jmpbuf
-
+        
         cmpwi   r7,0                    ; is AltiVec available? (test _COMM_PAGE_ALTIVEC)
         addi	r6,r3,JMP_vr_base_addr  ; get base address of VR save area
         addi    r8,r3,JMP_vrsave        ; we'll need this address below
         li      r3,0                    ; set return value (always 0 on setjmp)
         beqlr--                         ; exit if no Altivec
-
+        
         mfspr	r4,VRSave               ; AltiVec available, so get VRSAVE mask
         andi.	r0,r4,0xFFF             ; we only care about v20-v31
         stg     r0,0(r8)                ; save effective VRSAVE in JMP_vrsave
@@ -139,3 +139,4 @@ MI_ENTRY_POINT(__setjmp)
         stvx	v31,r4,r6
 
         blr
+

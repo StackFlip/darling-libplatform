@@ -2,14 +2,14 @@
  * Copyright (c) 1999 Apple Computer, Inc. All rights reserved.
  *
  * @APPLE_LICENSE_HEADER_START@
- *
+ * 
  * This file contains Original Code and/or Modifications of Original Code
  * as defined in and that are subject to the Apple Public Source License
  * Version 2.0 (the 'License'). You may not use this file except in
  * compliance with the License. Please obtain a copy of the License at
  * http://www.opensource.apple.com/apsl/ and read it before using this
  * file.
- *
+ * 
  * The Original Code and all software distributed under the License are
  * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
  * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
@@ -17,7 +17,7 @@
  * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
  * Please see the License for the specific language governing rights and
  * limitations under the License.
- *
+ * 
  * @APPLE_LICENSE_HEADER_END@
  */
 /*
@@ -25,7 +25,7 @@
  *
  *	File: sys/ppc/longjmp.s
  *
- *	Implements siglongjmp(), longjmp(), _longjmp()
+ *	Implements siglongjmp(), longjmp(), _longjmp() 
  *
  *	NOTE:	Scatterloading this file will BREAK the functions.
  *
@@ -53,7 +53,7 @@ MI_ENTRY_POINT(_siglongjmp)
 	lg      r0, JMP_SIGFLAG(r3)	; load sigflag saved by siglongjmp()
 	cmpgi   cr1,r0,0			; this changes cr1 which is volatile
 	mr      r30, r3             ; preserve args across _sigsetmask
-	mr      r31, r4
+   	mr      r31, r4
 	beq--   cr1, L__exit        ; if r0 == 0 do _longjmp()
 	; else *** fall through *** to longjmp()
 
@@ -61,17 +61,23 @@ MI_ENTRY_POINT(_siglongjmp)
 
 MI_ENTRY_POINT(_longjmp)
 	mr      r30, r3             ; preserve args across _sigsetmask
-	mr      r31, r4
+   	mr      r31, r4
 
     /* NB: this code assumes the signal mask is an int.  Change the "lwz" below
      * if not. The JMP_sig field is already 8 bytes in the jmpbuf.
      */
 	lwz     r3, JMP_sig(r3)		; restore the signal mask
 	MI_CALL_EXTERNAL(_sigsetmask)   // make a (deprecated!) syscall to set the mask
-L__exit:
+L__exit:	
 	lwz		r3,JMP_ss_flags(r30)
 	MI_CALL_EXTERNAL(__sigunaltstack)
 L__exit2:
 	mr      r3, r30
 	mr      r4, r31
 	MI_BRANCH_EXTERNAL(__longjmp)
+
+
+
+
+
+

@@ -2,14 +2,14 @@
  * Copyright (c) 1999 Apple Computer, Inc. All rights reserved.
  *
  * @APPLE_LICENSE_HEADER_START@
- *
+ * 
  * This file contains Original Code and/or Modifications of Original Code
  * as defined in and that are subject to the Apple Public Source License
  * Version 2.0 (the 'License'). You may not use this file except in
  * compliance with the License. Please obtain a copy of the License at
  * http://www.opensource.apple.com/apsl/ and read it before using this
  * file.
- *
+ * 
  * The Original Code and all software distributed under the License are
  * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
  * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
@@ -17,7 +17,7 @@
  * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
  * Please see the License for the specific language governing rights and
  * limitations under the License.
- *
+ * 
  * @APPLE_LICENSE_HEADER_END@
  */
 
@@ -50,17 +50,17 @@
 
 
 /*	int _longjmp(jmp_buf env, int val); */
-
+            
 MI_ENTRY_POINT(__longjmp)
         lg      r6,JMP_addr_at_setjmp(r3)
         lbz     r7, _COMM_PAGE_ALTIVEC(0)
         cmpg	cr1,r3,r6           ; jmpbuf still at same address?
         cmpwi   cr2,r7,0            ; Altivec available? (using non-volatile cr)
         beq++   cr1,LRestoreVRs     ; jmpbuf has not moved
-
+        
         ; jmp_buf was moved since setjmp (or is uninitialized.)
         ; We must move VRs and FPRs to be quadword aligned at present address.
-
+        
         stg     r3,JMP_addr_at_setjmp(r3) ; update, in case we longjmp to this again
         mr      r31,r4              ; save "val" arg across memmove
         mr      r30,r3              ; and jmp_buf ptr
@@ -71,15 +71,15 @@ MI_ENTRY_POINT(__longjmp)
         sub     r7,r4,r6            ; r7 <- offset of VRs/FPRs within jmp_buf
         add     r4,r30,r7           ; r4 <- where they are now
         li	r5,(JMP_buf_end - JMP_vr_base_addr)
-
+        
         MI_CALL_EXTERNAL(_memmove)
 
         mr      r3,r30              ; restore parameters
         mr      r4,r31
-
+        
         ; Restore VRs iff any
         ;	cr2 - beq if AltiVec not available
-
+        
 LRestoreVRs:
         lg      r0,JMP_vrsave(r3)   ; get VRSAVE at setjmp()
         addi	r6,r3,JMP_vr_base_addr
@@ -110,9 +110,9 @@ LRestoreVRs:
         lvx     v30,r7,r6
         li      r7,16*11
         lvx     v31,r7,r6
-
+        
         ; Restore FPRs
-
+        
 LRestoreFPRs:
         addi	r6,r3,JMP_fp_base_addr
         lfd     f0,JMP_fpscr(r3)    ; get FPSCR from non-sliding section of jmpbuf
@@ -136,9 +136,9 @@ LRestoreFPRs:
         lfd     f30,16*8(r6)
         lfd     f31,17*8(r6)
         mtfsf   0xFF,f0             ; restore entire FPSCR
-
+        
         ; Restore GPRs
-
+        
         lg      r5,  JMP_cr(r3)     ; r5 <- CR
         lg      r6,  JMP_lr(r3)     ; r6 <- LR (ie, return addres)
         cmplgi  r4,0                ; is return value 0? (not permitted)
@@ -171,3 +171,4 @@ LRestoreFPRs:
         bnectr++                    ; return code was not 0
         li      r3, 1               ; cannot return zero from longjmp(), so return 1 instead
         bctr
+
